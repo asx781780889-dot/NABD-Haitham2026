@@ -29,8 +29,23 @@ export default async function keywords(ctx) {
   const op = can('operator'); const st = { page: 1, q: '' }; const box = h('div'); const { data: radars } = await get('/radar');
   const q = h('input', { type: 'search', placeholder: t('Search'), onInput: debounce(() => { st.q = q.value; st.page = 1; load(); }) });
   const ta = h('textarea', { rows: 2, placeholder: t('Type a message to see which keywords match') }); const out = h('div');
+  const fileInput = h('input', { type: 'file', accept: '.md,text/markdown,text/plain', style: { display: 'none' } });
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files?.[0]; fileInput.value = ''; if (!file) return;
+    if (!/\.md$/i.test(file.name)) { toast(t('Choose a Markdown file (.md).')); return; }
+    if (file.size > 1024 * 1024) { toast(t('File is too large (maximum 1 MB).')); return; }
+    try {
+      const phrases = (await file.text()).replace(/^\uFEFF/, '').split(/\r?\n/).map((line) => line.trim().replace(/^(?:[-*+]\s+|\d+[.)]\s+)/, '').replace(/^#{1,6}\s+/, '').replace(/^(?:\*\*(.+)\*\*|__(.+)__|`(.+)`)$/, '$1$2$3').trim()).filter((line) => line.length >= 2 && line.length <= 160 && !line.startsWith('<!--') && !line.startsWith('>'));
+      if (!phrases.length) { toast(t('No keywords found in the file.')); return; }
+      if (phrases.length > 1000) { toast(t('The file can contain at most 1000 keywords.')); return; }
+      const { data } = await post('/keywords/import', { phrases });
+      toast(`${t('Import complete')}: ${data.added} ${t('added')}, ${data.skipped} ${t('skipped')}.`); load();
+    } catch (e) { showError(e); }
+  });
+  const importBtn = btn(t('Import .md'), () => fileInput.click(), { ic: 'download' });
   const test = btn(t('Run test'), async () => { try { const r = (await post('/keywords/test', { text: ta.value })).data; clear(out).append(h('div', { class: 'muted xs' }, `${t('Normalized')}: ${r.normalized}`), r.hits.length ? h('div', { class: 'list' }, r.hits.map((x) => h('div', null, badge(`${x.score}%`, x.score >= 80 ? 'ok' : 'warn'), h('b', null, x.phrase || x.matchedForm), badge(t(x.type[0].toUpperCase() + x.type.slice(1)), 'info'), !x.contextOk && badge(t('No context required').replace(/.*/, '⚠ context'), 'warn')))) : h('div', { class: 'callout warn' }, t('No match'))); } catch (e) { showError(e); } }, { ic: 'play' });
-  ctx.root.append(pageHead(t('Keywords'), 'Exact · Partial · Fuzzy · Synonyms · Context', op && btn(t('Add keyword'), () => editor(null, radars, load), { kind: 'primary', ic: 'plus' })), card(t('Test keywords'), h('div', { class: 'stack' }, ta, h('div', null, test), out)), h('div', { style: { height: '14px' } }), h('div', { class: 'filters' }, q), box);
+  const actions = op ? h('div', { class: 'row tight' }, importBtn, btn(t('Add keyword'), () => editor(null, radars, load), { kind: 'primary', ic: 'plus' })) : null;
+  ctx.root.append(pageHead(t('Keywords'), 'Exact · Partial · Fuzzy · Synonyms · Context', actions), fileInput, card(t('Test keywords'), h('div', { class: 'stack' }, ta, h('div', null, test), out)), h('div', { style: { height: '14px' } }), h('div', { class: 'filters' }, q), box);
   async function load() {
     try {
       const { data, meta } = await get('/keywords', { ...st, limit: 30 }); clear(box);

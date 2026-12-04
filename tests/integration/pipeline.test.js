@@ -22,6 +22,18 @@ const cards = async (q = '') => (await h.ok('GET', `/api/matches?limit=100&sort=
 const cardFor = (list, text) => list.find((c) => c.text === text);
 const settle = async (text, timeout = 15000) => waitFor(async () => cardFor(await cards(), text), { timeout, label: `card "${text}"` });
 
+test('Markdown keyword import is shared and skips normalized duplicates', async () => {
+  const phrase = 'Global MD import probe';
+  const imported = await h.ok('POST', '/api/keywords/import', { phrases: [phrase, 'Shared account keyword', phrase] });
+  assert.deepEqual(imported.data, { added: 2, skipped: 1 });
+  const list = await h.ok('GET', `/api/keywords?q=${encodeURIComponent(phrase)}`);
+  assert.equal(list.data.filter((row) => row.phrase === phrase).length, 1);
+  const matched = await h.ok('POST', '/api/keywords/test', { text: `Please note: ${phrase}` });
+  assert.ok(matched.data.hits.some((hit) => hit.phrase === phrase), 'the shared keyword engine should match an imported phrase');
+  const repeated = await h.ok('POST', '/api/keywords/import', { phrases: [phrase] });
+  assert.deepEqual(repeated.data, { added: 0, skipped: 1 });
+});
+
 test('AI providers: configure, test, secrets never returned', async () => {
   await h.ok('PUT', '/api/ai/providers/custom', { enabled: true, base_url: `${h.svc.url}/v1`, model: 'fake-model', api_key: 'sk-secret-123' });
   await h.ok('PUT', '/api/settings', { values: { 'ai.primary': 'custom', 'ai.requests_per_minute': 600, 'telegram.reconnect_base_ms': 500, 'notify.telegram.enabled': false, 'notify.telegram.bot_token': 'bot-token-xyz', 'notify.telegram.chat_id': '42' } });
