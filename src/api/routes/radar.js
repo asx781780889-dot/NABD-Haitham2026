@@ -128,6 +128,24 @@ r.post('/keywords/test', need('operator'), h(async (req, res) => {
   const cfg = await getCompiled(); const an = analyze(text, cfg.canon);
   res.json({ data: { normalized: an.norm, hits: evaluateKeywords(an, cfg.keywords) } });
 }));
+r.post('/keywords/import', need('operator'), h(async (req, res) => {
+  const { phrases } = z.object({ phrases: z.array(z.string().trim().min(2).max(160)).min(1).max(1000) }).parse(req.body);
+  const result = await tx(async (c) => {
+    const existing = (await c.query('SELECT norm_phrase FROM keywords WHERE deleted_at IS NULL')).rows;
+    const seen = new Set(existing.map((row) => row.norm_phrase));
+    let added = 0; let skipped = 0;
+    for (const phrase of phrases) {
+      const norm = normalizeText(phrase);
+      if (!norm || seen.has(norm)) { skipped++; continue; }
+      await c.query(`INSERT INTO keywords (phrase, norm_phrase, match_modes, fuzzy_threshold, context_mode, context_strict, min_score, weight, is_sensitive, enabled, notes, ai_rule_id, created_by)
+        VALUES ($1,$2,'{exact,partial,fuzzy}',82,'none',false,60,100,false,true,NULL,NULL,$3)`, [phrase, norm, req.user.id]);
+      seen.add(norm); added++;
+    }
+    return { added, skipped };
+  });
+  if (result.added) { await bust(); await req.audit('KEYWORDS_IMPORTED', { details: result }); }
+  res.status(201).json({ data: result });
+}));
 r.post('/keywords', need('operator'), h(async (req, res) => {
   const b = kwBody.parse(req.body); const norm = needNorm(b.phrase);
   const id = await tx(async (c) => {
